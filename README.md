@@ -42,14 +42,16 @@ the Apple GPU, else the processor. A model trained on one works on the others.
 Collect texts and build datasets on the Mac; train wherever the GPU is. Only code is on GitHub, so the
 data travels as a zip.
 
-1. On the Mac: `python -m library bundle datasets`, then copy `bundles/datasets-*.zip` to the other
-   computer's `bundles/` folder in this project (USB stick, cloud drive...).
+1. The datasets zip is a release in the private repository `sagabro/library_of_alexandria-data`. Setup
+   downloads it if the GitHub CLI is installed and logged in (`winget install GitHub.cli`, then
+   `gh auth login`); otherwise copy it into `bundles/` yourself. After rebuilding datasets on the Mac,
+   publish a new one: `python -m library bundle datasets`, then
+   `gh release create datasets-<date> bundles/datasets-<date>.zip --repo sagabro/library_of_alexandria-data`.
 2. On a Windows laptop (Python 3.12–3.14 from python.org, current NVIDIA driver), in PowerShell:
 
    ```powershell
    git clone https://github.com/sagabro/library_of_alexandria.git
    cd library_of_alexandria
-   # put the datasets zip in the bundles folder now
    powershell -ExecutionPolicy Bypass -File scripts\setup_windows.ps1
    powershell -ExecutionPolicy Bypass -File scripts\train_windows.ps1
    ```

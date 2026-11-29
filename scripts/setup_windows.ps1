@@ -31,6 +31,10 @@ Run $py -m pip install --upgrade pip
 Run $py -m pip install torch --index-url "https://download.pytorch.org/whl/$Cuda"
 Run $py -m pip install -r requirements.txt
 
+# The data is in a private repository; the GitHub CLI (gh, logged in) can fetch it.
+if (-not (Test-Path data\datasets) -and -not (Test-Path bundles\datasets-*.zip) -and (Get-Command gh -ErrorAction SilentlyContinue)) {
+    Run gh release download --repo sagabro/library_of_alexandria-data --pattern "datasets-*.zip" --dir bundles
+}
 $bundle = Get-ChildItem bundles\datasets-*.zip -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1
 if (-not (Test-Path data\datasets) -and $bundle) { Run $py -m library unbundle $bundle.FullName }
 

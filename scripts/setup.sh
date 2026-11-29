@@ -15,6 +15,10 @@ if [ "$(uname)" = "Linux" ] && command -v nvidia-smi >/dev/null; then
 fi
 .venv/bin/python -m pip install -r requirements.txt
 if [ ! -d data/datasets ]; then
+    # The data is in a private repository; the GitHub CLI (gh, logged in) can fetch it.
+    if ! ls bundles/datasets-*.zip >/dev/null 2>&1 && command -v gh >/dev/null; then
+        gh release download --repo sagabro/library_of_alexandria-data --pattern "datasets-*.zip" --dir bundles
+    fi
     bundle=$(ls -t bundles/datasets-*.zip 2>/dev/null | head -n 1 || true)
     [ -n "$bundle" ] && .venv/bin/python -m library unbundle "$bundle"
 fi
