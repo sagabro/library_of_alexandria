@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'">
+  <title>Library of Alexandria</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%236a2a5f'/%3E%3Ctext x='16' y='23' font-size='21' text-anchor='middle' fill='white' font-family='serif'%3E%CE%91%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="js/main.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="topbar">
+    <a class="brand" href="#/library">
+      <span class="brand-mark" aria-hidden="true">Α</span>
+      <span class="brand-name">Library of Alexandria <small>Greek and Latin to AD 270</small></span>
+    </a>
+    <nav class="sections" aria-label="Sections">
+      <a href="#/library" data-nav="library">Library</a>
+      <a href="#/overview" data-nav="overview">Overview</a>
+      <a href="#/estimate" data-nav="estimate">Date a passage</a>
+      <a href="#/find" data-nav="find">Find books</a>
+    </nav>
+    <div class="topbar-actions">
+      <button type="button" class="button ghost small" id="theme"></button>
+      <button type="button" class="button primary" id="add-book">Add book</button>
+    </div>
+  </header>
+  <main id="main" tabindex="-1"></main>
+  <dialog id="dialog"></dialog>
+  <div id="toast" role="status" aria-live="polite"></div>
+  <div id="tooltip" aria-hidden="true" hidden></div>
+  <noscript><p class="empty">This page needs JavaScript.</p></noscript>
+</body>
+</html>

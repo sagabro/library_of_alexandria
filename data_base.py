@@ -1,5 +1,5 @@
 import sqlite3
-from fastapi import FastAPI, Depends
+from fastapi import FastAPI, Depends, HTTPException
 from pydantic import BaseModel
 from contextlib import contextmanager
 
@@ -20,20 +20,21 @@ def get_db_cursor():
 
 def init_db():
     with get_db_cursor() as cursor:
+
+        cursor.execute("""
+        CREATE TABLE IF NOT EXISTS authors(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL ) """)
+
         cursor.execute("""
         CREATE TABLE IF NOT EXISTS books (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         title TEXT NOT NULL,
-        author TEXT NOT NULL,
-        category TEXT,
+        author_id INTEGER NOT NULL,
         date INTEGER,
-        origin TEXT, 
-        genre TEXT) """)
-
-        cursor.execute("""
-        CREATE TABLE IF NOT EXISTS authors (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        name TEXT NOT NULL) """)
+        origin TEXT,
+        genre TEXT,
+        FOREIGN KEY (author_id) REFERENCES authors(id) ON DELETE CASCADE) """)
 
         cursor.execute("""CREATE TABLE IF NOT EXISTS chapters(
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -45,14 +46,15 @@ def init_db():
         UNIQUE(book_id, chapter_number)
     );""")
 
+init_db()
 app = FastAPI(title="My Digital Library of Alexandria")
 
 class book_schema(BaseModel):
     title: str
     author: str
-    date: int
-    origin: str
-    genre: str
+    date: int | None = None
+    origin: str | None = None
+    genre: str | None = None
 
 class author_schema(BaseModel):
     name: str
@@ -79,15 +81,28 @@ def get_books(title: str = None):
 @app.post("/books")
 def add_book(book:book_schema):
     with get_db_cursor() as cursor:
+        cursor.execute("SELECT id FROM authors WHERE name = (?)", (book.author,))
+        author = cursor.fetchone()
+        if author:
+            author_id = author[0]
+        else:
+            cursor.execute("INSERT INTO authors (name) VALUES (?)", (book.author,))
+            author_id = cursor.lastrowid
         cursor.execute("INSERT INTO books"
-        "(title, author, date, origin, genre) VALUES (?, ?, ?, ?, ?)",
-            (book.title, book.author, book.date, book.origin, book.genre))
-        return {"message": "Book added successfully"}
+        "(title, author_id, date, origin, genre) VALUES (?, ?, ?, ?, ?)",
+            (book.title, author_id, book.date, book.origin, book.genre))
+        return {"message": "Book added successfully", "author_id": author_id, "book_id": cursor.lastrowid}
 
 @app.post("/chapters")
 def add_chapter(chapter:chapter_schema):
     with get_db_cursor() as cursor:
-        cursor.execute("INSERT INTO chapters"
-        "(book_id, chapter_number, title, body) VALUES (?, ?, ?, ?)",
-    (chapter.book_id, chapter.chapter_number, chapter.title, chapter.body))
+        cursor.execute("SELECT id FROM books WHERE id = ?", (chapter.book_id,))
+        if not cursor.fetchone():
+            raise HTTPException(status_code=404, detail="No book has that id")
+        try:
+            cursor.execute("INSERT INTO chapters"
+            "(book_id, chapter_number, title, body) VALUES (?, ?, ?, ?)",
+        (chapter.book_id, chapter.chapter_number, chapter.title, chapter.body))
+        except sqlite3.IntegrityError:
+            raise HTTPException(status_code=409, detail="That book already has a chapter with this number")
         return {"message": "Chapter added successfully"}

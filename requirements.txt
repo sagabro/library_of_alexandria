@@ -1,0 +1,12 @@
+fastapi
+pydantic
+uvicorn
+httpx
+beautifulsoup4
+lxml
+numpy
+scikit-learn
+torch
+transformers
+pytest
+xgboost
