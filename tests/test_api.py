@@ -16,6 +16,7 @@ def test_adding_books_reuses_the_author():
     assert first["author_id"] == second["author_id"]
     assert [row[1] for row in api.get("/books").json()["books"]] == ["T", "U"]
     assert [row[1] for row in api.get("/books", params={"title": "U"}).json()["books"]] == ["U"]
+    assert api.post("/books", json=book).status_code == 409  # the same title by the same author
 
 
 def test_chapter_mistakes_are_explained():

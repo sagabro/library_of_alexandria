@@ -46,6 +46,9 @@ def init_db():
         UNIQUE(book_id, chapter_number)
     );""")
 
+        # One row per author name, so a name typed again reuses its author.
+        cursor.execute("CREATE UNIQUE INDEX IF NOT EXISTS authors_name ON authors(name)")
+
 init_db()
 app = FastAPI(title="My Digital Library of Alexandria")
 
@@ -88,6 +91,9 @@ def add_book(book:book_schema):
         else:
             cursor.execute("INSERT INTO authors (name) VALUES (?)", (book.author,))
             author_id = cursor.lastrowid
+        cursor.execute("SELECT id FROM books WHERE title = ? AND author_id = ?", (book.title, author_id))
+        if cursor.fetchone():
+            raise HTTPException(status_code=409, detail="That author already has a book with this title")
         cursor.execute("INSERT INTO books"
         "(title, author_id, date, origin, genre) VALUES (?, ?, ?, ?, ?)",
             (book.title, author_id, book.date, book.origin, book.genre))
