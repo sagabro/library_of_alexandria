@@ -6,3 +6,4 @@ data/
 models/
 *.db
 *.db.bak*
+bundles/

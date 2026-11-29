@@ -24,13 +24,46 @@ Run these from the project folder.
 | `python -m library discover` | Search every source for more books, then estimate dates for the new ones |
 | `python -m library documents` | Collect dated papyri as extra training data (`--inscriptions` adds PHI) |
 | `python -m library dataset` | Build the training data |
-| `caffeinate -i python -m library train --lang greek` | Baseline, then fine-tune and evaluate (repeat with `latin`) |
+| `python -m library train --lang greek` | Baseline, then fine-tune and evaluate (repeat with `latin`) |
 | `python -m library score` | Estimate dates for undated, borderline and crawled works |
 | `python -m library report` | Count what has been collected |
 | `python -m library gui` | Open the web interface in your browser |
+| `python -m library check` | Say whether this computer is ready to train (GPU, PyTorch, data) |
+| `python -m library bundle datasets` / `bundle models` | Zip the training data or the trained models to move them |
+| `python -m library unbundle FILE.zip` | Unpack such a zip here (anything it replaces is kept in `bundles/`) |
 | `uvicorn data_base:app --reload` | Browse the library API |
 
-Training resumes from its last checkpoint if interrupted. Plug the laptop in.
+Training resumes from its last checkpoint if interrupted, and keeps the computer from sleeping while it
+runs. Plug the laptop in. It uses an NVIDIA GPU if there is one (in bfloat16, about twice as fast), else
+the Apple GPU, else the processor. A model trained on one works on the others.
+
+## Training on an NVIDIA GPU
+
+Collect texts and build datasets on the Mac; train wherever the GPU is. Only code is on GitHub, so the
+data travels as a zip.
+
+1. On the Mac: `python -m library bundle datasets`, then copy `bundles/datasets-*.zip` to the other
+   computer's `bundles/` folder in this project (USB stick, cloud drive...).
+2. On a Windows laptop (Python 3.12–3.14 from python.org, current NVIDIA driver), in PowerShell:
+
+   ```powershell
+   git clone https://github.com/sagabro/library_of_alexandria.git
+   cd library_of_alexandria
+   # put the datasets zip in the bundles folder now
+   powershell -ExecutionPolicy Bypass -File scripts\setup_windows.ps1
+   powershell -ExecutionPolicy Bypass -File scripts\train_windows.ps1
+   ```
+
+   On Linux: `bash scripts/setup.sh` then `bash scripts/train.sh`. Setup installs PyTorch built for
+   CUDA 13.0, which RTX 50-series cards need, unpacks the data and runs `check`. If `check` says the
+   driver is too old, update it, or set up with `-Cuda cu128` (`CUDA=cu128` on Linux). The first run
+   downloads GreBerta and LaBerta (about 1 GB). Training trains `train_plus` variants for both languages
+   (`-Main` also retrains the main models), then writes `bundles/models-*.zip`.
+3. Back on the Mac: `python -m library unbundle bundles/models-<date>.zip`. Compare
+   `models/greek-plus/metrics.json` with `models/greek/metrics.json`, then score with the new model:
+   `python -m library score --variant plus`.
+
+`--fp32` turns bfloat16 off, for runs that must match the Mac's float32 exactly.
 
 ## Finding more books
 
@@ -94,7 +127,7 @@ trained on `train_plus` with the standard one before switching:
 
 ```bash
 python -m library train --lang greek --baseline-only --train-data train_plus     # minutes, no GPU
-caffeinate -i python -m library train --lang greek --variant plus --train-data train_plus
+python -m library train --lang greek --variant plus --train-data train_plus
 ```
 
 ## Web interface

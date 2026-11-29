@@ -1,6 +1,9 @@
-"""Command line: python -m library fetch | crawl | discover | documents | dataset | train | score | report | gui"""
+"""Command line: python -m library fetch | crawl | discover | documents | dataset | train | score | report | gui
+| check | bundle | unbundle"""
 import argparse
 import os
+import sys
+from pathlib import Path
 
 from . import config
 
@@ -53,10 +56,12 @@ def main() -> None:
     train.add_argument("--weight-decay", type=float, default=0.01)
     train.add_argument("--evals-per-epoch", type=int, default=1)
     train.add_argument("--train-data", default="train", help="dataset file to train on")
+    train.add_argument("--fp32", action="store_true", help="no bfloat16 on NVIDIA GPUs (slower)")
 
     score = commands.add_parser("score", help="estimate dates for undated and crawled works")
     score.add_argument("--lang", choices=["greek", "latin", "all"], default="all")
     score.add_argument("--new", action="store_true", help="only works that have no estimate yet")
+    score.add_argument("--variant", help="use models/<language>-<variant> instead of the main model")
 
     discover = commands.add_parser("discover", help="search every source for more books, then estimate dates")
     discover.add_argument("--max-pages", type=int, default=5000, help="web pages to crawl (0 skips the crawl)")
@@ -70,11 +75,21 @@ def main() -> None:
     papers.add_argument("--refresh", action="store_true", help="update the copy of papyri.info first")
 
     commands.add_parser("report", help="count what has been collected")
+    commands.add_parser("check", help="is this computer ready to train? (GPU, PyTorch, data)")
+    bundle = commands.add_parser("bundle", help="zip the training data or the trained models")
+    bundle.add_argument("kind", choices=["datasets", "models"])
+    unbundle = commands.add_parser("unbundle", help="unpack a zip made by `bundle` into this project")
+    unbundle.add_argument("file", type=Path)
 
     gui = commands.add_parser("gui", help="browse the library in your web browser")
     gui.add_argument("--port", type=int, default=8000)
     gui.add_argument("--no-browser", action="store_true", help="do not open a browser window")
     args = parser.parse_args()
+    if getattr(args, "file", None):
+        args.file = args.file.resolve()  # relative to where you ran it, before the move below
+    if sys.platform == "win32":  # Windows consoles default to a code page without Greek
+        for stream in (sys.stdout, sys.stderr):
+            stream.reconfigure(encoding="utf-8", errors="replace")
 
     os.chdir(config.ROOT)  # data_base.py uses a relative database path
     languages = ["greek", "latin"] if getattr(args, "lang", None) == "all" else [getattr(args, "lang", None)]
@@ -116,12 +131,12 @@ def main() -> None:
             trainer.run(args.lang, epochs=args.epochs, batch_size=args.batch_size,
                         max_steps=args.max_steps, restart=args.restart, variant=args.variant,
                         freeze=args.freeze, weight_decay=args.weight_decay,
-                        evals_per_epoch=args.evals_per_epoch, train_data=args.train_data)
+                        evals_per_epoch=args.evals_per_epoch, train_data=args.train_data, fp32=args.fp32)
     elif args.command == "score":
         from ml import predict
 
         for lang in languages:
-            predict.score_library(lang, only_new=args.new)
+            predict.score_library(lang, only_new=args.new, variant=args.variant)
     elif args.command == "discover":
         from . import discover as search
 
@@ -136,6 +151,14 @@ def main() -> None:
         report()
     elif args.command == "report":
         report()
+    elif args.command == "check":
+        from ml import check
+
+        sys.exit(0 if check.run() else 1)
+    elif args.command in ("bundle", "unbundle"):
+        from . import bundle as bundles
+
+        bundles.make(args.kind) if args.command == "bundle" else bundles.unpack(args.file)
     elif args.command == "gui":
         from gui import launch
 

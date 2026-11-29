@@ -17,11 +17,13 @@ def verdict(probability_late: float) -> str:
     return "estimate: uncertain"
 
 
-def score_library(lang: str, only_new: bool = False) -> None:
-    """`only_new` leaves earlier estimates alone and judges the works that have none."""
-    folder = config.MODELS / lang / "best"
+def score_library(lang: str, only_new: bool = False, variant: str | None = None) -> None:
+    """`only_new` leaves earlier estimates alone and judges the works that have none.
+    `variant` scores with an experiment's model, such as models/greek-plus."""
+    folder = config.MODELS / (f"{lang}-{variant}" if variant else lang) / "best"
     if not folder.exists():
-        raise SystemExit(f"No trained {lang} model. Run `python -m library train --lang {lang}` first.")
+        raise SystemExit(f"No trained model in {folder}. Train it first, or unbundle it from the computer "
+                         "that trained it.")
     database = store._database()
     # Works with a firm date ('held') keep it; the model only speaks where scholarship is silent or unsure.
     with database.get_db_cursor() as cursor:

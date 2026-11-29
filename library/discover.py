@@ -1,6 +1,7 @@
 """Find more books: every source in turn, then the models judge what scholarship has not dated."""
 import io
 import os
+import signal
 import sys
 import traceback
 from contextlib import contextmanager, redirect_stdout
@@ -18,14 +19,38 @@ def log_file():
     return config.DATA / "discover.log"
 
 
+def alive(pid: int) -> bool:
+    if sys.platform == "win32":  # os.kill would end the process on Windows, not just look for it
+        import ctypes
+
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.OpenProcess(0x1000, False, pid)  # permission to query only
+        if not handle:
+            return False
+        code = ctypes.c_ulong()
+        found = kernel32.GetExitCodeProcess(handle, ctypes.byref(code))
+        kernel32.CloseHandle(handle)
+        return bool(found) and code.value == 259  # still running
+    try:
+        os.kill(pid, 0)  # sends nothing; fails if there is no such process
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
 def running() -> int | None:
     """The process number of a search that is under way, if any."""
     try:
         pid = int(lock_file().read_text())
-        os.kill(pid, 0)  # sends nothing; fails if there is no such process
     except (OSError, ValueError):
         return None
-    return pid
+    return pid if alive(pid) else None
+
+
+def _interrupt(*_):
+    raise KeyboardInterrupt
 
 
 class _Copy(io.TextIOBase):
@@ -48,6 +73,8 @@ def only_one():
         raise SystemExit(f"A search is already running (process {other}).")
     lock_file().parent.mkdir(parents=True, exist_ok=True)
     lock_file().write_text(str(os.getpid()))
+    if hasattr(signal, "SIGBREAK"):  # how the web interface asks a search to stop on Windows
+        signal.signal(signal.SIGBREAK, _interrupt)
     try:
         with open(log_file(), "w", encoding="utf-8") as log, redirect_stdout(_Copy(sys.stdout, log)):
             try:

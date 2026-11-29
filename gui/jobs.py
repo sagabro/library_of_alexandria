@@ -38,9 +38,12 @@ def start(max_pages: int) -> None:
     log = discover.log_file()
     log.parent.mkdir(parents=True, exist_ok=True)
     log.write_text("Starting…\n", encoding="utf-8")
-    # Its own session, so the search carries on if the interface is closed. It writes the log itself.
+    # Its own session (process group on Windows), so the search carries on if the interface is closed
+    # and can be asked to stop on its own. It writes the log itself.
+    detach = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if sys.platform == "win32"
+              else {"start_new_session": True})
     _process = subprocess.Popen(command(max_pages), cwd=config.ROOT, stdin=subprocess.DEVNULL,
-                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **detach)
     discover.lock_file().write_text(str(_process.pid))
 
 
@@ -50,5 +53,6 @@ def stop() -> bool:
     pid = discover.running()
     if pid is None:
         return False
-    os.kill(pid, signal.SIGINT)
+    # Ctrl+C on Mac and Linux; Ctrl+Break on Windows, which the search treats the same way.
+    os.kill(pid, signal.CTRL_BREAK_EVENT if sys.platform == "win32" else signal.SIGINT)
     return True

@@ -1,9 +1,15 @@
-"""Fine-tune GreBerta / LaBerta on the Apple GPU. Safe to interrupt and re-run."""
+"""Fine-tune GreBerta / LaBerta on an NVIDIA GPU (CUDA), an Apple GPU, or the processor.
+Safe to interrupt and re-run: training resumes from its last checkpoint."""
+import contextlib
+import functools
 import hashlib
 import json
 import math
+import os
 import random
 import shutil
+import subprocess
+import sys
 import time
 
 import numpy as np
@@ -20,10 +26,54 @@ SAVE_EVERY = 250
 SEED = 270
 
 
+@functools.cache
 def device() -> torch.device:
+    """An NVIDIA GPU, else an Apple GPU, else the processor."""
+    if torch.cuda.is_available():
+        torch.backends.cuda.matmul.allow_tf32 = True  # faster float32 maths on RTX cards
+        torch.backends.cudnn.allow_tf32 = True
+        return torch.device("cuda")
     if torch.backends.mps.is_available():
         return torch.device("mps")
-    return torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    return torch.device("cpu")
+
+
+def describe_device() -> str:
+    where = device()
+    if where.type == "cuda":
+        return f"NVIDIA {torch.cuda.get_device_name(where)}" + (" (bfloat16)" if mixed_precision() else "")
+    return {"mps": "the Apple GPU", "cpu": "the processor (slow)"}[where.type]
+
+
+def mixed_precision() -> bool:
+    return device().type == "cuda" and torch.cuda.is_bf16_supported()
+
+
+def autocast(where: torch.device, mixed: bool = True):
+    """bfloat16 on NVIDIA GPUs that support it: about twice as fast, with model weights kept in float32,
+    so a model trained there loads anywhere. Apple GPUs and processors stay in float32."""
+    if mixed and where.type == "cuda" and torch.cuda.is_bf16_supported():
+        return torch.autocast("cuda", dtype=torch.bfloat16)
+    return contextlib.nullcontext()
+
+
+@contextlib.contextmanager
+def keep_awake():
+    """Stop the computer sleeping during a long run, which would pause it."""
+    helper = None
+    if sys.platform == "win32":
+        import ctypes
+
+        ctypes.windll.kernel32.SetThreadExecutionState(0x80000001)  # continuous | system required
+    elif sys.platform == "darwin" and shutil.which("caffeinate"):
+        helper = subprocess.Popen(["caffeinate", "-i", "-w", str(os.getpid())])
+    try:
+        yield
+    finally:
+        if sys.platform == "win32":
+            ctypes.windll.kernel32.SetThreadExecutionState(0x80000000)
+        if helper:
+            helper.terminate()
 
 
 def encode(tokenizer, texts: list[str]) -> list[list[int]]:
@@ -44,7 +94,7 @@ def batches(encoded: list[list[int]], order, size: int, pad: int):
 
 
 @torch.inference_mode()
-def predict(model, tokenizer, texts: list[str], size: int = 32) -> np.ndarray:
+def predict(model, tokenizer, texts: list[str], size: int = 32, mixed: bool = True) -> np.ndarray:
     """P(late) for each text."""
     model.eval()
     encoded = encode(tokenizer, texts)
@@ -52,7 +102,8 @@ def predict(model, tokenizer, texts: list[str], size: int = 32) -> np.ndarray:
     output = np.zeros(len(texts))
     where = next(model.parameters()).device
     for index, ids, mask in batches(encoded, order, size, tokenizer.pad_token_id):
-        logits = model(input_ids=ids.to(where), attention_mask=mask.to(where)).logits
+        with autocast(where, mixed):
+            logits = model(input_ids=ids.to(where), attention_mask=mask.to(where)).logits
         output[index] = logits.float().softmax(-1)[:, 1].cpu().numpy()
     return output
 
@@ -64,13 +115,21 @@ def _fingerprint(rows: list[dict], *settings) -> str:
     return digest.hexdigest()
 
 
-def run(lang: str, epochs: int = 3, batch_size: int = 16, max_steps: int | None = None,
-        restart: bool = False, variant: str | None = None, freeze: int = 0, weight_decay: float = 0.01,
-        evals_per_epoch: int = 1, train_data: str = "train") -> None:
+def run(*args, **options) -> None:
+    """Train and evaluate; see `_run`. The computer is kept awake meanwhile."""
+    with keep_awake():
+        _run(*args, **options)
+
+
+def _run(lang: str, epochs: int = 3, batch_size: int = 16, max_steps: int | None = None,
+         restart: bool = False, variant: str | None = None, freeze: int = 0, weight_decay: float = 0.01,
+         evals_per_epoch: int = 1, train_data: str = "train", fp32: bool = False) -> None:
     """A `variant` is an experiment: saved separately and judged on validation data only.
 
     freeze: fix the word embeddings and this many lower layers, leaving less room to memorise.
+    fp32: stay in float32 on an NVIDIA GPU too (slower; for comparing with Apple GPU runs).
     """
+    mixed = not fp32
     config.require_free_space(4)
     torch.manual_seed(SEED)
     name, revision = config.MODEL_NAMES[lang]
@@ -98,7 +157,7 @@ def run(lang: str, epochs: int = 3, batch_size: int = 16, max_steps: int | None 
     encoded = encode(tokenizer, [r["text"] for r in train_rows])
     labels = torch.tensor([r["label"] for r in train_rows])
     lengths = [len(e) for e in encoded]
-    print(f"{name} on {device()}: {len(train_rows)} passages, median {int(np.median(lengths))} tokens, "
+    print(f"{name} on {describe_device() if mixed else device()}: {len(train_rows)} passages, median {int(np.median(lengths))} tokens, "
           f"{np.mean([n >= MAX_TOKENS for n in lengths]):.0%} cut at {MAX_TOKENS}")
 
     per_epoch = math.ceil(len(train_rows) / batch_size)
@@ -138,7 +197,7 @@ def run(lang: str, epochs: int = 3, batch_size: int = 16, max_steps: int | None 
 
     def validate():
         nonlocal best, stale
-        scores = evaluate.evaluate(val_rows, predict(model, tokenizer, [r["text"] for r in val_rows]))
+        scores = evaluate.evaluate(val_rows, predict(model, tokenizer, [r["text"] for r in val_rows], mixed=mixed))
         score = scores["passages"]["balanced_accuracy"]
         print(f"Step {step} (epoch {step / per_epoch:.2f}): validation balanced accuracy {score:.3f}",
               flush=True)
@@ -157,8 +216,9 @@ def run(lang: str, epochs: int = 3, batch_size: int = 16, max_steps: int | None 
         training_mode()
         running = []
         for index, ids, mask in batches(encoded, order[done * batch_size:], batch_size, tokenizer.pad_token_id):
-            output = model(input_ids=ids.to(device()), attention_mask=mask.to(device()),
-                           labels=labels[index].to(device()))
+            with autocast(device(), mixed):
+                output = model(input_ids=ids.to(device()), attention_mask=mask.to(device()),
+                               labels=labels[index].to(device()))
             output.loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             optimizer.step()
@@ -197,18 +257,20 @@ def run(lang: str, epochs: int = 3, batch_size: int = 16, max_steps: int | None 
         shutil.rmtree(folder)
         return
     model = AutoModelForSequenceClassification.from_pretrained(best_dir).to(device())
-    reports = {"model": name, "revision": revision, "train_passages": len(train_rows)}
+    reports = {"model": name, "revision": revision, "train_passages": len(train_rows),
+               "device": describe_device() if mixed else str(device())}
     # plus_val and plus_test judge the material added by `discover` and `documents`.
     names = ["val", "plus_val"] + ([] if variant else ["test", "holdout", "plus_test"])
     names = [name for name in names if (config.DATASETS / lang / f"{name}.jsonl").exists()]
     # Training accuracy far above validation accuracy is the sign of memorising.
     sample = random.Random(SEED).sample(train_rows, min(1500, len(train_rows)))
-    reports["train_sample"] = evaluate.evaluate(sample, predict(model, tokenizer, [r["text"] for r in sample]))
+    reports["train_sample"] = evaluate.evaluate(
+        sample, predict(model, tokenizer, [r["text"] for r in sample], mixed=mixed))
     print("Training sample balanced accuracy "
           f"{reports['train_sample']['passages']['balanced_accuracy']:.3f}")
     for split in names:
         rows = dataset.read(lang, split)
-        reports[split] = evaluate.evaluate(rows, predict(model, tokenizer, [r["text"] for r in rows]))
+        reports[split] = evaluate.evaluate(rows, predict(model, tokenizer, [r["text"] for r in rows], mixed=mixed))
         evaluate.show(f"{name}, {split}", reports[split])
     (folder / "metrics.json").write_text(json.dumps(reports, indent=2, ensure_ascii=False), encoding="utf-8")
     checkpoint.unlink(missing_ok=True)

@@ -1,3 +1,4 @@
+# On an NVIDIA computer install PyTorch first from its CUDA build: see scripts/setup_windows.ps1.
 fastapi
 pydantic
 uvicorn

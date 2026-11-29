@@ -283,3 +283,44 @@ def test_scores_are_reported_by_material():
     report = evaluate.evaluate(rows, [0.2, 0.9, 0.3])
     assert {key: value["accuracy"] for key, value in report["material"].items()} == {
         "literature": 1.0, "papyrus": 1.0, "literature, OCR": 0.0}
+
+
+# --- Moving data between computers -------------------------------------------------------
+
+def test_bundles_carry_datasets_and_models_and_keep_what_they_replace(monkeypatch):
+    from library import bundle
+
+    monkeypatch.setattr(config, "ROOT", config.DATA.parent)
+    (config.DATASETS / "greek").mkdir(parents=True)
+    (config.DATASETS / "greek" / "train.jsonl").write_text('{"text": "λόγος"}\n', encoding="utf-8")
+    (config.MODELS / "greek-plus" / "best").mkdir(parents=True)
+    (config.MODELS / "greek-plus" / "best" / "model.safetensors").write_bytes(b"weights")
+    (config.MODELS / "greek-plus" / "checkpoint.pt").write_bytes(b"half-finished")
+    data, models = bundle.make("datasets"), bundle.make("models")
+    import zipfile
+    assert zipfile.ZipFile(models).namelist() == ["models/greek-plus/best/model.safetensors"]
+    (config.DATASETS / "greek" / "train.jsonl").write_text("changed", encoding="utf-8")
+    bundle.unpack(data)
+    assert (config.DATASETS / "greek" / "train.jsonl").read_text(encoding="utf-8") == '{"text": "λόγος"}\n'
+    kept = list((config.ROOT / "bundles").glob("replaced-*/data/datasets/greek/train.jsonl"))
+    assert [p.read_text(encoding="utf-8") for p in kept] == ["changed"]
+    evil = config.ROOT / "bundles" / "evil.zip"
+    with zipfile.ZipFile(evil, "w") as archive:
+        archive.writestr("data/datasets/../../outside.txt", "x")
+    import pytest
+    with pytest.raises(SystemExit):
+        bundle.unpack(evil)
+    assert not (config.ROOT.parent / "outside.txt").exists()
+
+
+def test_training_picks_an_available_device_and_mixed_precision_only_on_nvidia():
+    import torch
+    from ml import train
+
+    where = train.device()
+    expected = "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"
+    assert where.type == expected
+    plain = train.autocast(torch.device("cpu"))
+    assert type(plain).__name__ == "nullcontext"
+    with train.keep_awake():
+        pass
